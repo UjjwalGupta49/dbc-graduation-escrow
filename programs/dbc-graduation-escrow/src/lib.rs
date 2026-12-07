@@ -13,7 +13,8 @@ pub mod dbc_graduation_escrow {
         require!(deadline_ts > Clock::get()?.unix_timestamp, EscrowError::DeadlineInPast);
         let depositor = ctx.accounts.depositor.key();
         let beneficiary = ctx.accounts.beneficiary.key();
-        // Anchor 1.x rejects the same mutable account twice, so release() could never run.
+        // Paying yourself is a no-op escrow; also keeps release() safe if these
+        // accounts ever become typed (Anchor 1.x rejects duplicate mutable Accounts).
         require_keys_neq!(beneficiary, depositor, EscrowError::BeneficiaryIsDepositor);
         let pool = dbc::read_pool_status(&ctx.accounts.dbc_pool)?;
         require!(pool.is_on_curve(), EscrowError::PoolNotOnCurve);
