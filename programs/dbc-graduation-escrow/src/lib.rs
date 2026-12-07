@@ -47,6 +47,18 @@ pub mod dbc_graduation_escrow {
         // `close = depositor` then returns the remaining rent to the depositor.
         Ok(())
     }
+
+    /// The depositor takes everything back after the deadline, but only while
+    /// the pool is still on the curve. Once the curve has filled, the
+    /// beneficiary has earned the funds even if the keeper has not migrated yet.
+    pub fn refund(ctx: Context<Refund>) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        require!(now > ctx.accounts.escrow.deadline_ts, EscrowError::DeadlineNotReached);
+        let pool = dbc::read_pool_status(&ctx.accounts.dbc_pool)?;
+        require!(pool.is_on_curve(), EscrowError::AlreadyGraduated);
+        // `close = depositor` returns amount + rent.
+        Ok(())
+    }
 }
 
 #[account]
@@ -102,6 +114,23 @@ pub struct Release<'info> {
     pub dbc_pool: UncheckedAccount<'info>,
 }
 
+#[derive(Accounts)]
+pub struct Refund<'info> {
+    #[account(mut)]
+    pub depositor: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [b"escrow", depositor.key().as_ref(), dbc_pool.key().as_ref()],
+        bump = escrow.bump,
+        has_one = depositor,
+        has_one = dbc_pool,
+        close = depositor
+    )]
+    pub escrow: Account<'info, Escrow>,
+    /// CHECK: must match escrow.dbc_pool (has_one); re-read by dbc::read_pool_status.
+    pub dbc_pool: UncheckedAccount<'info>,
+}
+
 #[error_code]
 pub enum EscrowError {
     #[msg("Pool account is not owned by the DBC program")]
@@ -122,4 +151,8 @@ pub enum EscrowError {
     PoolNotOnCurve,
     #[msg("Pool has not graduated yet")]
     NotGraduated,
+    #[msg("Deadline has not passed yet")]
+    DeadlineNotReached,
+    #[msg("Pool has completed its curve; the beneficiary gets the funds")]
+    AlreadyGraduated,
 }
