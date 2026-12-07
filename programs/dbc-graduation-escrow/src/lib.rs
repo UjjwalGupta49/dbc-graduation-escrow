@@ -34,6 +34,19 @@ pub mod dbc_graduation_escrow {
         });
         Ok(())
     }
+
+    /// Anyone can call this. The payee and the amount were fixed at creation.
+    pub fn release(ctx: Context<Release>) -> Result<()> {
+        let pool = dbc::read_pool_status(&ctx.accounts.dbc_pool)?;
+        require!(pool.is_graduated(), EscrowError::NotGraduated);
+
+        // The program owns the escrow account, so it can move lamports directly.
+        let amount = ctx.accounts.escrow.amount;
+        ctx.accounts.escrow.sub_lamports(amount)?;
+        ctx.accounts.beneficiary.add_lamports(amount)?;
+        // `close = depositor` then returns the remaining rent to the depositor.
+        Ok(())
+    }
 }
 
 #[account]
@@ -66,6 +79,29 @@ pub struct CreateEscrow<'info> {
     pub system_program: Program<'info, System>,
 }
 
+#[derive(Accounts)]
+pub struct Release<'info> {
+    pub caller: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [b"escrow", depositor.key().as_ref(), dbc_pool.key().as_ref()],
+        bump = escrow.bump,
+        has_one = beneficiary,
+        has_one = depositor,
+        has_one = dbc_pool,
+        close = depositor
+    )]
+    pub escrow: Account<'info, Escrow>,
+    /// CHECK: must match escrow.beneficiary (has_one).
+    #[account(mut)]
+    pub beneficiary: UncheckedAccount<'info>,
+    /// CHECK: must match escrow.depositor (has_one); receives the rent.
+    #[account(mut)]
+    pub depositor: UncheckedAccount<'info>,
+    /// CHECK: must match escrow.dbc_pool (has_one); re-read by dbc::read_pool_status.
+    pub dbc_pool: UncheckedAccount<'info>,
+}
+
 #[error_code]
 pub enum EscrowError {
     #[msg("Pool account is not owned by the DBC program")]
@@ -84,4 +120,6 @@ pub enum EscrowError {
     BeneficiaryIsDepositor,
     #[msg("Pool is no longer on the bonding curve")]
     PoolNotOnCurve,
+    #[msg("Pool has not graduated yet")]
+    NotGraduated,
 }
