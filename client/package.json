@@ -1,0 +1,22 @@
+{
+  "name": "dbc-graduation-escrow-cli",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "escrow": "tsx src/escrow.ts",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "1.2.2",
+    "@meteora-ag/dynamic-bonding-curve-sdk": "2.0.1",
+    "@solana/web3.js": "^1.99.0",
+    "bn.js": "^5.2.5"
+  },
+  "devDependencies": {
+    "@types/bn.js": "^5.2.0",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
