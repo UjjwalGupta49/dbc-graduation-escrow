@@ -363,3 +363,90 @@ fn refund_emits_refunded_event() {
     assert_eq!(e.depositor, c.depositor.pubkey());
     assert_eq!(e.amount, AMOUNT);
 }
+
+#[test]
+fn fake_pool_with_identical_bytes_but_wrong_owner_is_rejected() {
+    let mut c = setup();
+    let bytes = c.svm.get_account(&c.pool).unwrap().data;
+    set_pool(&mut c.svm, c.pool, system_program::ID, bytes.clone());
+    assert_err(create(&mut c), EscrowError::WrongPoolOwner);
+
+    // Swap in a System-owned copy with "migrated" bytes after a real create.
+    let mut c = setup();
+    create(&mut c).unwrap();
+    let mut fake = bytes;
+    fake[dbc::IS_MIGRATED_OFFSET] = 1;
+    fake[dbc::MIGRATION_PROGRESS_OFFSET] = dbc::CREATED_POOL;
+    set_pool(&mut c.svm, c.pool, system_program::ID, fake);
+    let ix = release_ix(&c, &c.depositor.pubkey());
+    assert_err(send(&mut c.svm, ix, &c.depositor), EscrowError::WrongPoolOwner);
+}
+
+#[test]
+fn transfer_hook_pool_is_rejected() {
+    let mut c = setup();
+    let data = pool_bytes(dbc::TRANSFER_HOOK_POOL_DISCRIMINATOR, dbc::POOL_ACCOUNT_LEN, 0, 0);
+    set_pool(&mut c.svm, c.pool, dbc::PROGRAM_ID, data);
+    assert_err(create(&mut c), EscrowError::UnsupportedPoolType);
+}
+
+#[test]
+fn unknown_discriminator_is_rejected() {
+    let mut c = setup();
+    let data = pool_bytes([9; 8], dbc::POOL_ACCOUNT_LEN, 0, 0);
+    set_pool(&mut c.svm, c.pool, dbc::PROGRAM_ID, data);
+    assert_err(create(&mut c), EscrowError::WrongPoolDiscriminator);
+}
+
+#[test]
+fn wrong_length_pool_is_rejected() {
+    for len in [423, 425] {
+        let mut c = setup();
+        let data = pool_bytes(dbc::VIRTUAL_POOL_DISCRIMINATOR, len, 0, 0);
+        set_pool(&mut c.svm, c.pool, dbc::PROGRAM_ID, data);
+        assert_err(create(&mut c), EscrowError::WrongPoolSize);
+    }
+}
+
+fn fixture(name: &str) -> (Pubkey, Account) {
+    let path = format!("{}/../../fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let a = &json["account"];
+    let account = Account {
+        lamports: a["lamports"].as_u64().unwrap(),
+        data: STANDARD.decode(a["data"][0].as_str().unwrap()).unwrap(),
+        owner: a["owner"].as_str().unwrap().parse().unwrap(),
+        executable: false,
+        rent_epoch: 0,
+    };
+    (json["pubkey"].as_str().unwrap().parse().unwrap(), account)
+}
+
+#[test]
+fn create_on_real_migrated_devnet_pool_fails() {
+    let mut c = setup();
+    let (key, account) = fixture("migrated_pool");
+    c.svm.set_account(key, account).unwrap();
+    c.pool = key;
+    assert_err(create(&mut c), EscrowError::PoolNotOnCurve);
+}
+
+#[test]
+fn real_devnet_pools_end_to_end() {
+    // Create against the real live pool, then replace its bytes with the
+    // real migrated pool's bytes, as if it graduated.
+    let mut c = setup();
+    let (live_key, live) = fixture("live_pool");
+    let (_, migrated) = fixture("migrated_pool");
+    c.svm.set_account(live_key, live).unwrap();
+    c.pool = live_key;
+    create(&mut c).unwrap();
+    let ix = release_ix(&c, &c.depositor.pubkey());
+    assert_err(send(&mut c.svm, ix, &c.depositor), EscrowError::NotGraduated);
+
+    c.svm.set_account(live_key, migrated).unwrap();
+    let before = c.balance(&c.beneficiary.pubkey());
+    let ix = release_ix(&c, &c.depositor.pubkey());
+    send(&mut c.svm, ix, &c.depositor).unwrap();
+    assert_eq!(c.balance(&c.beneficiary.pubkey()), before + AMOUNT);
+}
