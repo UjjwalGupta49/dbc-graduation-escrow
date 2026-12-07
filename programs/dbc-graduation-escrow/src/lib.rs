@@ -44,6 +44,13 @@ pub mod dbc_graduation_escrow {
         let amount = ctx.accounts.escrow.amount;
         ctx.accounts.escrow.sub_lamports(amount)?;
         ctx.accounts.beneficiary.add_lamports(amount)?;
+        emit!(Released {
+            escrow: ctx.accounts.escrow.key(),
+            dbc_pool: ctx.accounts.dbc_pool.key(),
+            beneficiary: ctx.accounts.beneficiary.key(),
+            caller: ctx.accounts.caller.key(),
+            amount,
+        });
         // `close = depositor` then returns the remaining rent to the depositor.
         Ok(())
     }
@@ -56,6 +63,12 @@ pub mod dbc_graduation_escrow {
         require!(now > ctx.accounts.escrow.deadline_ts, EscrowError::DeadlineNotReached);
         let pool = dbc::read_pool_status(&ctx.accounts.dbc_pool)?;
         require!(pool.is_on_curve(), EscrowError::AlreadyGraduated);
+        emit!(Refunded {
+            escrow: ctx.accounts.escrow.key(),
+            dbc_pool: ctx.accounts.dbc_pool.key(),
+            depositor: ctx.accounts.depositor.key(),
+            amount: ctx.accounts.escrow.amount,
+        });
         // `close = depositor` returns amount + rent.
         Ok(())
     }
@@ -70,6 +83,23 @@ pub struct Escrow {
     pub amount: u64,
     pub deadline_ts: i64,
     pub bump: u8,
+}
+
+#[event]
+pub struct Released {
+    pub escrow: Pubkey,
+    pub dbc_pool: Pubkey,
+    pub beneficiary: Pubkey,
+    pub caller: Pubkey,
+    pub amount: u64,
+}
+
+#[event]
+pub struct Refunded {
+    pub escrow: Pubkey,
+    pub dbc_pool: Pubkey,
+    pub depositor: Pubkey,
+    pub amount: u64,
 }
 
 #[derive(Accounts)]
